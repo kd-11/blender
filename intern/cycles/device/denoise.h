@@ -12,6 +12,7 @@ enum DenoiserType {
   DENOISER_OPTIX = 2,
   DENOISER_OPENIMAGEDENOISE = 4,
   DENOISER_DLSS = 8,
+  DENOISER_MLDN = 16,
   DENOISER_NUM,
 
   DENOISER_NONE = 0,
@@ -20,6 +21,13 @@ enum DenoiserType {
 
 /* COnstruct human-readable string which denotes the denoiser type. */
 const char *denoiserTypeToHumanReadable(DenoiserType type);
+
+/* Denoisers made for real-time rendering, which take a new image with few samples and its own
+ * pixel jitter for every viewport update, and accumulate and upscale over time. */
+inline bool denoiser_type_is_interactive(const DenoiserType type)
+{
+  return type == DENOISER_DLSS || type == DENOISER_MLDN;
+}
 
 using DenoiserTypeMask = int;
 
@@ -88,6 +96,9 @@ class DenoiseParams : public Node {
   DenoiserPrefilter prefilter = DENOISER_PREFILTER_FAST;
   DenoiserQuality quality = DENOISER_QUALITY_HIGH;
   float upscale_factor = 1.0f;
+
+  /* Restore fine shading of bump and normal maps, for denoisers which support it. */
+  bool normal_detail = true;
 
   static const NodeEnum *get_type_enum();
   static const NodeEnum *get_prefilter_enum();

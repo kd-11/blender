@@ -20,12 +20,15 @@ class Device;
 class GraphicsInteropDevice;
 class RenderBuffers;
 class Progress;
+struct KernelCamera;
 
 bool use_optix_denoiser(Device *denoiser_device, const DenoiseParams &params);
 
 bool use_gpu_oidn_denoiser(Device *denoiser_device, const DenoiseParams &params);
 
 bool use_dlss_denoiser(Device *denoiser_device, const DenoiseParams &params);
+
+bool use_mldn_denoiser(Device *denoiser_device, const DenoiseParams &params);
 
 DenoiseParams get_effective_denoise_params(Device *denoiser_device,
                                            Device *cpu_fallback_device,
@@ -70,6 +73,10 @@ class Denoiser {
    *
    * NOTE: The `progress` is an optional argument, can be nullptr. */
   virtual bool load_kernels(Progress *progress);
+
+  /* Set the camera which is used to render the next image to be denoised. For denoisers which
+   * reproject previous images. */
+  virtual void set_camera(const KernelCamera & /*kernel_camera*/) {}
 
   /* Denoise the entire buffer.
    *

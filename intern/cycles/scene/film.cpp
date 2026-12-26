@@ -473,15 +473,37 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->cryptomatte_depth = cryptomatte_depth;
 
   /* denoiser pass parameters */
-  kfilm->denoising_pass_options_flag = 0;
-  if (denoising_pass_follow_reflections) {
-    kfilm->denoising_pass_options_flag |= DENOISING_PASS_FOLLOW_REFLECTIONS;
-  }
-  if (denoising_pass_use_albedo_roughness_weighting) {
-    kfilm->denoising_pass_options_flag |= DENOISING_PASS_USE_ALBEDO_ROUGHNESS_WEIGHTING;
-  }
+  update_denoising_pass_options(dscene, scene);
 
   clear_modified();
+}
+
+bool Film::update_denoising_pass_options(DeviceScene *dscene, const Scene *scene)
+{
+  const Integrator *integrator = scene->integrator;
+
+  int options_flag = 0;
+
+  /* MLDN needs the directly visible surface to follow it over time, and the albedo of the diffuse
+   * and specular components of its material. */
+  if (!(integrator->get_use_denoise() && integrator->get_denoiser_type() == DENOISER_MLDN) ||
+      integrator->is_refining)
+  {
+    if (denoising_pass_follow_reflections) {
+      options_flag |= DENOISING_PASS_FOLLOW_REFLECTIONS;
+    }
+    if (denoising_pass_use_albedo_roughness_weighting) {
+      options_flag |= DENOISING_PASS_USE_ALBEDO_ROUGHNESS_WEIGHTING;
+    }
+  }
+
+  KernelFilm *kfilm = &dscene->data.film;
+  if (kfilm->denoising_pass_options_flag == options_flag) {
+    return false;
+  }
+
+  kfilm->denoising_pass_options_flag = options_flag;
+  return true;
 }
 
 void Film::device_free(Device * /*device*/, DeviceScene * /*dscene*/, Scene *scene)

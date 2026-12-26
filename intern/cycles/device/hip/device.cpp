@@ -10,6 +10,7 @@
 #ifdef WITH_HIP
 #  include "device/hip/device_impl.h"
 
+#  include "integrator/denoiser_mldn.h"      // IWYU pragma: keep
 #  include "integrator/denoiser_oidn_gpu.h"  // IWYU pragma: keep
 
 #  include "util/string.h"
@@ -215,6 +216,11 @@ void device_hip_info(vector<DeviceInfo> &devices)
     if (hipSupportsDeviceOIDN(num) && OIDNDenoiserGPU::is_device_supported(info)) {
 #    endif
       info.denoisers |= DENOISER_OPENIMAGEDENOISE;
+    }
+#  endif
+#  if defined(WITH_MLDN)
+    if (MLDNDenoiser::is_device_supported(info)) {
+      info.denoisers |= DENOISER_MLDN;
     }
 #  endif
 

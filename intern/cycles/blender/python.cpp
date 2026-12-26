@@ -474,6 +474,7 @@ static PyStructSequence_Field device_info_fields[] = {
     {"has_execution_optimization", "Supports kernel optimization"},
     {"meets_driver_requirement", "Driver is recent enough to use the device"},
     {"has_dlss", "Supports DLSS denoising"},
+    {"has_mldn", "Supports MLDN denoising"},
     {nullptr, nullptr},
 };
 
@@ -526,6 +527,7 @@ static PyObject *available_devices_func(PyObject * /*self*/, PyObject *args)
         device_info, j++, PyBool_FromLong(device.has_execution_optimization));
     PyStructSequence_SET_ITEM(device_info, j++, PyBool_FromLong(device.meets_driver_requirement));
     PyStructSequence_SET_ITEM(device_info, j++, PyBool_FromLong(device.denoisers & DENOISER_DLSS));
+    PyStructSequence_SET_ITEM(device_info, j++, PyBool_FromLong(device.denoisers & DENOISER_MLDN));
     assert(j == device_info_desc.n_in_sequence);
 
     PyTuple_SET_ITEM(ret, i, device_info);
@@ -1051,6 +1053,12 @@ void *blender::CCL_python_module_init()
   PyModule_AddObjectRef(mod, "with_dlss", Py_True);
 #else
   PyModule_AddObjectRef(mod, "with_dlss", Py_False);
+#endif
+
+#ifdef WITH_MLDN
+  PyModule_AddObjectRef(mod, "with_mldn", Py_True);
+#else
+  PyModule_AddObjectRef(mod, "with_mldn", Py_False);
 #endif
 
 #ifdef WITH_CYCLES_DEBUG

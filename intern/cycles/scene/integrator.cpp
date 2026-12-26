@@ -165,6 +165,7 @@ NODE_DEFINE(Integrator)
   denoiser_type_enum.insert("optix", DENOISER_OPTIX);
   denoiser_type_enum.insert("openimagedenoise", DENOISER_OPENIMAGEDENOISE);
   denoiser_type_enum.insert("dlss", DENOISER_DLSS);
+  denoiser_type_enum.insert("mldn", DENOISER_MLDN);
 
   static NodeEnum denoiser_prefilter_enum;
   denoiser_prefilter_enum.insert("none", DENOISER_PREFILTER_NONE);
@@ -190,6 +191,24 @@ NODE_DEFINE(Integrator)
   SOCKET_BOOLEAN(denoise_use_gpu, "Denoise on GPU", true);
   SOCKET_ENUM(denoiser_quality, "Denoiser Quality", denoiser_quality_enum, DENOISER_QUALITY_HIGH);
   SOCKET_FLOAT(denoiser_upscale_factor, "Denoiser Upscale Factor", 1.0f);
+  SOCKET_BOOLEAN(denoiser_normal_detail, "Denoiser Normal Detail", true);
+
+  SOCKET_BOOLEAN(use_denoise_refine, "Use Denoise Refine", false);
+  SOCKET_ENUM(denoise_refine_type,
+              "Denoise Refine Type",
+              denoiser_type_enum,
+              DENOISER_OPENIMAGEDENOISE);
+  SOCKET_INT(denoise_refine_passes,
+             "Denoise Refine Passes",
+             DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL);
+  SOCKET_ENUM(denoise_refine_prefilter,
+              "Denoise Refine Prefilter",
+              denoiser_prefilter_enum,
+              DENOISER_PREFILTER_ACCURATE);
+  SOCKET_ENUM(denoise_refine_quality,
+              "Denoise Refine Quality",
+              denoiser_quality_enum,
+              DENOISER_QUALITY_HIGH);
 
   return type;
 }
@@ -210,7 +229,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
     }
   });
 
-  if (use_denoise && denoiser_type == DENOISER_DLSS) {
+  if (use_denoise && denoiser_type_is_interactive(denoiser_type)) {
     use_pixel_jitter = true;
   }
 
@@ -334,7 +353,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
   }
 
   /* Randomize the seed every frame when applying pixel jitter. */
-  if (use_pixel_jitter) {
+  if (use_frame_pixel_jitter()) {
     if (use_custom_pixel_jitter_sample) {
       kintegrator->seed = hash_uint2(seed, pixel_jitter_frame);
     }
@@ -391,7 +410,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
   scene_has_shadow_catcher_ = scene->has_shadow_catcher();
   kintegrator->has_shadow_catcher = scene_has_shadow_catcher_;
 
-  if (use_pixel_jitter) {
+  if (use_frame_pixel_jitter()) {
     if (use_custom_pixel_jitter_sample) {
       kintegrator->pixel_jitter = make_float2(custom_pixel_jitter_sample[0],
                                               custom_pixel_jitter_sample[1]);
@@ -403,7 +422,11 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
   }
   else {
     kintegrator->pixel_jitter = make_float2(FLT_MAX);
-    pixel_jitter_state.reset();
+    /* Continue the sequence after refining, to not repeat the noise which is already in the history
+     * of the denoiser. */
+    if (!use_pixel_jitter) {
+      pixel_jitter_state.reset();
+    }
   }
 
   dscene->sample_pattern_lut.clear_modified();
@@ -475,7 +498,9 @@ AdaptiveSampling Integrator::get_adaptive_sampling() const
   adaptive_sampling.use = use_adaptive_sampling;
 
   /* Disable sample count pass with upscaling. */
-  if (use_denoise && (denoiser_upscale_factor != 1.0f || denoiser_type == DENOISER_DLSS)) {
+  if (use_denoise &&
+      (denoiser_upscale_factor != 1.0f || denoiser_type_is_interactive(denoiser_type)))
+  {
     adaptive_sampling.use = false;
   }
 
@@ -543,6 +568,7 @@ DenoiseParams Integrator::get_denoise_params() const
   denoise_params.prefilter = denoiser_prefilter;
   denoise_params.quality = denoiser_quality;
   denoise_params.upscale_factor = denoiser_upscale_factor;
+  denoise_params.normal_detail = denoiser_normal_detail;
 
   if (scene_has_shadow_catcher_) {
     /* Disable upscaling with shadow catcher, since not all passes required for shadow catcher
@@ -551,6 +577,26 @@ DenoiseParams Integrator::get_denoise_params() const
   }
 
   return denoise_params;
+}
+
+DenoiseParams Integrator::get_denoise_refine_params() const
+{
+  DenoiseParams denoise_params;
+
+  denoise_params.use = use_denoise && denoiser_type_is_interactive(denoiser_type) &&
+                       use_denoise_refine;
+  denoise_params.type = denoise_refine_type;
+  denoise_params.use_gpu = denoise_use_gpu;
+  denoise_params.passes = denoise_refine_passes;
+  denoise_params.prefilter = denoise_refine_prefilter;
+  denoise_params.quality = denoise_refine_quality;
+
+  return denoise_params;
+}
+
+bool Integrator::use_frame_pixel_jitter() const
+{
+  return use_pixel_jitter && !is_refining;
 }
 
 GuidingParams Integrator::get_guiding_params(const Device *device) const

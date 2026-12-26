@@ -91,8 +91,12 @@ class PathTrace {
    * that this adds too much of entities which can live separately with some clear API. */
 
   /* Set denoiser parameters.
-   * Use this to configure the denoiser before rendering any samples. */
-  void set_denoiser_params(const DenoiseParams &params);
+   * Use this to configure the denoiser before rendering any samples.
+   *
+   * The refine parameters are for denoising the accumulated render, which replaces the result of
+   * an interactive denoiser when the view does not change. */
+  void set_denoiser_params(const DenoiseParams &params,
+                           const DenoiseParams &refine_params = DenoiseParams());
 
   /* Set parameters used for adaptive sampling.
    * Use this to configure the adaptive sampler before rendering any samples. */
@@ -231,6 +235,13 @@ class PathTrace {
    * pointers to the global Field and SegmentStorage)*/
   void guiding_prepare_structures();
 
+  /* Create the denoiser for the given parameters, or update parameters of the existing one.
+   * Returns false if the parameters can not be used and nothing did change. Otherwise the
+   * effective parameters are set to the ones in use. */
+  bool update_denoiser(unique_ptr<Denoiser> &denoiser,
+                       const DenoiseParams &params,
+                       DenoiseParams &effective_params);
+
   /* Get number of samples in the current state of the render buffers. */
   int get_num_samples_in_buffer();
 
@@ -291,6 +302,9 @@ class PathTrace {
 
   /* Denoiser which takes care of denoising the big tile. */
   unique_ptr<Denoiser> denoiser_;
+
+  /* Denoiser which is used instead of the interactive one when refining the view. */
+  unique_ptr<Denoiser> refine_denoiser_;
 
   /* Denoiser device descriptor which holds the denoised big tile for multi-device workloads. */
   unique_ptr<PathTraceWork> big_tile_denoise_work_;

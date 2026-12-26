@@ -69,6 +69,11 @@ class Film : public Node {
   static void add_default(Scene *scene);
 
   void device_update(Device *device, DeviceScene *dscene, Scene *scene);
+
+  /* Update options of the denoising passes, which depend on the denoiser which is to use them.
+   * Returns true if they did change. */
+  bool update_denoising_pass_options(DeviceScene *dscene, const Scene *scene);
+
   void device_free(Device *device, DeviceScene *dscene, Scene *scene);
 
   int get_aov_offset(Scene *scene, string name, bool &is_color);

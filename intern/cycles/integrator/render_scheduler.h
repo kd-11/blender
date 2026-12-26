@@ -21,6 +21,10 @@ class RenderWork {
   float resolution_divider = 1;
   float denoised_resolution_divider = 1;
 
+  /* Accumulate samples to refine a view which does not change, instead of rendering for an
+   * interactive denoiser. */
+  bool refine = false;
+
   /* Initialize render buffers.
    * Includes steps like zeroing the buffer on the device, and optional reading of pixels from the
    * baking target. */
@@ -104,10 +108,14 @@ class RenderScheduler {
 
   bool is_background() const;
 
-  void set_denoiser_params(const DenoiseParams &params);
+  /* The refine parameters are used to denoise the accumulated render of a view which does not
+   * change, when the denoiser is an interactive one. */
+  void set_denoiser_params(const DenoiseParams &params,
+                           const DenoiseParams &refine_params = DenoiseParams());
   bool is_denoiser_gpu_used() const;
 
-  /* Check whether a real-time denoiser like DLSS is active. */
+  /* Check whether a real-time denoiser like DLSS is active.
+   * This is not the case while the view is being refined. */
   bool is_denoiser_interactive() const;
 
   void set_adaptive_sampling(const AdaptiveSampling &adaptive_sampling);
@@ -232,6 +240,13 @@ class RenderScheduler {
    * NOTE: Tricky bit: if the time limit was reached the done() is considered to be true, but some
    * extra work needs to be scheduled to denoise and write final result. */
   bool done() const;
+
+  /* Switch from interactive denoising to refining the view when it did not change for long
+   * enough. */
+  void start_refine_if_needed();
+
+  /* Get parameters of the denoiser which is currently in use. */
+  const DenoiseParams &get_active_denoiser_params() const;
 
   /* Update scheduling state for a newly scheduled work.
    * Takes care of things like checking whether work was ever denoised, tile was written and states
@@ -382,6 +397,14 @@ class RenderScheduler {
   struct {
     bool user_is_navigating = false;
 
+    /* The interactive denoiser had enough updates of the same view, and samples are now being
+     * accumulated to refine it. */
+    bool is_refining = false;
+
+    /* Number of updates which were rendered for the interactive denoiser since the last reset.
+     * Every update can have multiple samples. */
+    int num_interactive_updates = 0;
+
     int resolution_divider = 1;
 
     /* Number of rendered samples on top of the start sample. */
@@ -483,6 +506,7 @@ class RenderScheduler {
 
   BufferParams buffer_params_;
   DenoiseParams denoiser_params_;
+  DenoiseParams refine_params_;
 
   AdaptiveSampling adaptive_sampling_;
 

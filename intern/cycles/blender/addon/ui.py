@@ -157,6 +157,9 @@ def show_preview_denoise_active(context):
     if cscene.preview_denoiser == 'DLSS':
         return has_dlss_gpu_devices(context)
 
+    if cscene.preview_denoiser == 'MLDN':
+        return has_mldn_gpu_devices(context)
+
     if cscene.preview_denoiser == 'OPTIX':
         return has_optixdenoiser_gpu_devices(context)
 
@@ -176,9 +179,19 @@ def show_denoise_active(context):
     return True
 
 
-def show_preview_dlss_active(context):
+def show_preview_interactive_denoise_active(context):
+    # DLSS and MLDN both accumulate many images with few samples over time.
     cscene = context.scene.cycles
-    return cscene.use_preview_denoising and cscene.preview_denoiser == 'DLSS' and has_dlss_gpu_devices(context)
+    if not cscene.use_preview_denoising:
+        return False
+
+    if cscene.preview_denoiser == 'DLSS':
+        return has_dlss_gpu_devices(context)
+
+    if cscene.preview_denoiser == 'MLDN':
+        return has_mldn_gpu_devices(context)
+
+    return False
 
 
 def get_effective_preview_denoiser(context, has_oidn_gpu):
@@ -203,6 +216,10 @@ def has_oidn_gpu_devices(context):
 
 def has_dlss_gpu_devices(context):
     return context.preferences.addons[__package__].preferences.has_dlss_gpu_devices()
+
+
+def has_mldn_gpu_devices(context):
+    return context.preferences.addons[__package__].preferences.has_mldn_gpu_devices()
 
 
 def has_optixdenoiser_gpu_devices(context):
@@ -233,7 +250,7 @@ class CYCLES_RENDER_PT_sampling_viewport(CyclesButtonsPanel, Panel):
         layout.use_property_decorate = False
 
         heading = layout.column(align=True, heading="Noise Threshold")
-        heading.active = not show_preview_dlss_active(context)
+        heading.active = not show_preview_interactive_denoise_active(context)
         row = heading.row(align=True)
         row.prop(cscene, "use_preview_adaptive_sampling", text="")
         sub = row.row()
@@ -280,10 +297,23 @@ class CYCLES_RENDER_PT_sampling_viewport_denoise(CyclesButtonsPanel, Panel):
         if effective_preview_denoiser == 'DLSS':
             if has_dlss_gpu_devices(context):
                 col.prop(cscene, "preview_denoising_upscale_quality", text="Upscale Mode")
+                col.prop(cscene, "preview_denoising_refine", text="Refine When Still")
             else:
                 col.label_multiline(
                     text=rpt_("Requires NVIDIA GPU with compute capability %s and NVIDIA driver version %s or newer.") %
                     ("7.5", "620"), icon='STATUS_INFO', translate=False)
+            return
+
+        if effective_preview_denoiser == 'MLDN':
+            if has_mldn_gpu_devices(context):
+                col.prop(cscene, "preview_denoising_upscale_quality", text="Upscale Mode")
+                col.prop(cscene, "preview_denoising_mldn_model", text="Model")
+                col.prop(cscene, "preview_denoising_mldn_normal_detail", text="Enhance Detail")
+                col.prop(cscene, "preview_denoising_refine", text="Refine When Still")
+            else:
+                col.label_multiline(
+                    text=rpt_("Requires AMD GPU with HIP and the MLDN library next to the Blender executable."),
+                    icon='STATUS_INFO', translate=False)
             return
 
         col.prop(cscene, "preview_denoising_input_passes", text="Passes")
@@ -483,10 +513,10 @@ class CYCLES_RENDER_PT_sampling_advanced(CyclesButtonsPanel, Panel):
             heading.prop(cscene, "auto_scrambling_distance", text="Automatic")
             preview_scrambling_row = heading.row()
             preview_scrambling_row.prop(cscene, "preview_scrambling_distance", text="Viewport")
-            # Disable preview scrambling if DLSS denoising is used.
-            # Preview scrambling and DLSS are generally incompatible with each other,
-            # so preview scrambling is internally disabled when using DLSS.
-            preview_scrambling_row.active = not show_preview_dlss_active(context)
+            # Disable preview scrambling if DLSS or MLDN denoising is used.
+            # Preview scrambling and these are generally incompatible with each other,
+            # so preview scrambling is internally disabled when using them.
+            preview_scrambling_row.active = not show_preview_interactive_denoise_active(context)
             heading.prop(cscene, "scrambling_distance", text="Multiplier")
 
             layout.separator()

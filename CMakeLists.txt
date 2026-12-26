@@ -313,6 +313,10 @@ option(WITH_OPENIMAGEDENOISE "Enable OpenImageDenoise (Cycles denoiser and the c
 
 option(WITH_DLSS "Enable NVIDIA DLSS Ray Reconstruction support" OFF)
 
+if(WIN32)
+  option(WITH_MLDN "Enable the MLDN denoiser and upscaler for the viewport (AMD GPUs)" OFF)
+endif()
+
 option(WITH_OPENSUBDIV "Enable OpenSubdiv for surface subdivision" ON)
 
 option(WITH_POTRACE "Enable features relying on Potrace" ON)

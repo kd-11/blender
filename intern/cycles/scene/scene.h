@@ -219,7 +219,10 @@ class Scene : public NodeOwner {
   void enable_update_stats();
 
   bool update(Progress &progress);
-  bool update_camera_resolution(Progress &progress, int width, int height);
+
+  /* Update the device for the next render work: the resolution of the camera, and whether samples
+   * are to be accumulated to refine the view or are meant for an interactive denoiser. */
+  bool update_for_render_work(Progress &progress, int width, int height, bool refine);
 
   bool has_shadow_catcher();
   void tag_shadow_catcher_modified();

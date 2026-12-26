@@ -14,6 +14,14 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Number of updates of an unchanged view after which the history of an interactive denoiser is
+ * considered to be complete, and refining of the view starts. */
+static constexpr int NUM_UPDATES_BEFORE_REFINE = 32;
+
+/* Number of samples to accumulate when refining before the result is displayed. Until then the
+ * last result of the interactive denoiser stays visible, since it is the better image. */
+static constexpr int NUM_SAMPLES_BEFORE_REFINE_DISPLAY = 16;
+
 /* --------------------------------------------------------------------
  * Render scheduler.
  */
@@ -43,9 +51,15 @@ bool RenderScheduler::is_background() const
   return background_;
 }
 
-void RenderScheduler::set_denoiser_params(const DenoiseParams &params)
+void RenderScheduler::set_denoiser_params(const DenoiseParams &params,
+                                          const DenoiseParams &refine_params)
 {
   denoiser_params_ = params;
+  refine_params_ = refine_params;
+
+  if (!refine_params_.use) {
+    state_.is_refining = false;
+  }
 
   if (is_denoiser_interactive()) {
     state_.resolution_divider = pixel_size_;
@@ -132,6 +146,9 @@ int RenderScheduler::get_total_rendered_samples() const
 void RenderScheduler::reset(const BufferParams &buffer_params)
 {
   buffer_params_ = buffer_params;
+
+  state_.is_refining = false;
+  state_.num_interactive_updates = 0;
 
   update_start_resolution_divider();
 
@@ -302,18 +319,50 @@ bool RenderScheduler::done() const
   return get_total_rendered_samples() >= get_num_samples();
 }
 
+void RenderScheduler::start_refine_if_needed()
+{
+  if (!is_denoiser_interactive() || !refine_params_.use || background_ ||
+      tile_manager_.has_multiple_tiles())
+  {
+    return;
+  }
+
+  if (state_.num_interactive_updates < NUM_UPDATES_BEFORE_REFINE &&
+      state_.total_rendered_samples < num_samples_)
+  {
+    return;
+  }
+
+  LOG_DEBUG << "Start refining the view.";
+
+  state_.is_refining = true;
+
+  /* Start from the first sample. */
+  state_.num_rendered_samples = 0;
+  state_.total_rendered_samples = 0;
+  state_.last_display_update_sample = -1;
+  state_.postprocess_work_scheduled = false;
+
+  /* Timing of the interactive updates does not tell much about the timing of accumulation. */
+  path_trace_time_.reset();
+  denoise_time_.reset();
+  display_update_time_.reset();
+}
+
 RenderWork RenderScheduler::get_render_work()
 {
   check_time_limit_reached();
+  start_refine_if_needed();
 
   const double time_now = time_dt();
 
   if (done()) {
     RenderWork render_work;
+    render_work.refine = state_.is_refining;
     render_work.resolution_divider = state_.resolution_divider;
     render_work.denoised_resolution_divider = state_.resolution_divider;
-    if (denoiser_params_.use) {
-      render_work.resolution_divider *= denoiser_params_.upscale_factor;
+    if (get_active_denoiser_params().use) {
+      render_work.resolution_divider *= get_active_denoiser_params().upscale_factor;
     }
 
     if (!set_postprocess_render_work(&render_work)) {
@@ -352,13 +401,15 @@ RenderWork RenderScheduler::get_render_work()
     state_.last_display_update_sample = -1;
   }
 
+  render_work.refine = state_.is_refining;
   render_work.resolution_divider = state_.resolution_divider;
   render_work.denoised_resolution_divider = state_.resolution_divider;
-  if (denoiser_params_.use) {
-    render_work.resolution_divider *= denoiser_params_.upscale_factor;
+  if (get_active_denoiser_params().use) {
+    render_work.resolution_divider *= get_active_denoiser_params().upscale_factor;
   }
   if (is_denoiser_interactive()) {
     state_.num_rendered_samples = 0;
+    state_.num_interactive_updates++;
   }
 
   render_work.path_trace.start_sample = get_start_sample_to_path_trace();
@@ -1066,6 +1117,12 @@ bool RenderScheduler::work_need_denoise(bool &delayed, bool &ready_to_display)
     return true;
   }
 
+  /* Keep the result of the interactive denoiser on the display until refining can improve it. */
+  if (state_.is_refining && state_.num_rendered_samples < NUM_SAMPLES_BEFORE_REFINE_DISPLAY) {
+    delayed = true;
+    return false;
+  }
+
   /* Navigation might render multiple samples at a lower resolution. Those are not to be counted as
    * final samples. */
   const int num_samples_finished = state_.resolution_divider == pixel_size_ ?
@@ -1261,7 +1318,13 @@ bool RenderScheduler::is_denoise_active_during_update() const
 
 bool RenderScheduler::is_denoiser_interactive() const
 {
-  return denoiser_params_.use && denoiser_params_.type == DENOISER_DLSS;
+  return denoiser_params_.use && denoiser_type_is_interactive(denoiser_params_.type) &&
+         !state_.is_refining;
+}
+
+const DenoiseParams &RenderScheduler::get_active_denoiser_params() const
+{
+  return state_.is_refining ? refine_params_ : denoiser_params_;
 }
 
 bool RenderScheduler::work_is_usable_for_first_render_estimation(const RenderWork &render_work)

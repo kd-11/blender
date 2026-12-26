@@ -289,6 +289,15 @@ def enum_dlss_denoiser(self, context):
     return []
 
 
+def enum_mldn_denoiser(self, context):
+    import _cycles
+    if _cycles.with_mldn and (not context or bool(
+            context.preferences.addons[__package__].preferences.get_devices_for_type('HIP'))):
+        return [('MLDN', "MLDN",
+                 n_("Use the MLDN real-time ray tracing denoiser and upscaler"), 16)]
+    return []
+
+
 def enum_optix_denoiser(self, context):
     if not context or bool(context.preferences.addons[__package__].preferences.get_devices_for_type('OPTIX')):
         return [('OPTIX', "OptiX", n_(
@@ -300,8 +309,9 @@ def enum_preview_denoiser(self, context):
     optix_items = enum_optix_denoiser(self, context)
     oidn_items = enum_openimagedenoise_denoiser(self, context)
     dlss_items = enum_dlss_denoiser(self, context)
+    mldn_items = enum_mldn_denoiser(self, context)
 
-    if len(optix_items) or len(oidn_items) or len(dlss_items):
+    if len(optix_items) or len(oidn_items) or len(dlss_items) or len(mldn_items):
         items = [
             ('AUTO',
              "Automatic",
@@ -314,6 +324,7 @@ def enum_preview_denoiser(self, context):
     items += optix_items
     items += oidn_items
     items += dlss_items
+    items += mldn_items
     return items
 
 
@@ -323,6 +334,11 @@ def enum_denoiser(self, context):
     items += enum_openimagedenoise_denoiser(self, context)
     return items
 
+
+enum_mldn_model = (
+    ('QUALITY', "Quality", "Use the model with the best image quality", 1),
+    ('PERFORMANCE', "Performance", "Use the fastest model", 3),
+)
 
 enum_denoising_input_passes = (
     ('RGB', "None", "Do not use utility passes for denoising", 1),
@@ -525,9 +541,27 @@ class CyclesRenderSettings(bpy.types.PropertyGroup):
     )
     preview_denoising_upscale_quality: EnumProperty(
         name="Viewport Denoising Upscale Quality",
-        description="Overall upscale factor and denoising quality when using DLSS",
+        description="Overall upscale factor and denoising quality when using DLSS or MLDN",
         items=enum_denoising_upscale_quality,
         default='BALANCED',
+    )
+    preview_denoising_refine: BoolProperty(
+        name="Viewport Denoising Refine When Still",
+        description="When the view stops changing, replace the image of the real-time denoiser with the full resolution "
+        "render, accumulated up to the number of viewport samples and denoised with the settings of the final render",
+        default=True,
+    )
+    preview_denoising_mldn_model: EnumProperty(
+        name="Viewport Denoising Model",
+        description="Machine learning model to denoise with when using MLDN",
+        items=enum_mldn_model,
+        default='QUALITY',
+    )
+    preview_denoising_mldn_normal_detail: BoolProperty(
+        name="Viewport Denoising Enhance Detail",
+        description="Enhance the fine shading of bump and normal maps when using MLDN. "
+        "Disable if smooth surfaces show a texture while the view is moving",
+        default=True,
     )
 
     samples: IntProperty(
@@ -1910,6 +1944,26 @@ class CyclesPreferences(bpy.types.AddonPreferences):
 
                 has_device_dlss_support = device.has_dlss
                 if has_device_dlss_support and self.find_existing_device_entry(device).use:
+                    return True
+
+        return False
+
+    def has_mldn_gpu_devices(self):
+        compute_device_type = self.get_compute_device_type()
+
+        # We need non-CPU devices, used for rendering and supporting MLDN
+        if compute_device_type != 'NONE':
+            for device in self.get_device_list(compute_device_type):
+                device_type = device.type
+                if device_type == 'CPU':
+                    continue
+
+                # Skip devices that do not meet the driver requirement.
+                if not device.meets_driver_requirement:
+                    continue
+
+                has_device_mldn_support = device.has_mldn
+                if has_device_mldn_support and self.find_existing_device_entry(device).use:
                     return True
 
         return False

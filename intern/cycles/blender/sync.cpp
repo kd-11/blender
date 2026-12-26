@@ -551,6 +551,21 @@ void BlenderSync::sync_integrator(blender::ViewLayer &b_view_layer,
     integrator->set_denoiser_prefilter(denoise_params.prefilter);
     integrator->set_denoiser_quality(denoise_params.quality);
     integrator->set_denoiser_upscale_factor(denoise_params.upscale_factor);
+    integrator->set_denoiser_normal_detail(denoise_params.normal_detail);
+
+    /* When the view does not change replace the result of an interactive denoiser with the render,
+     * denoised the same way as the final one. */
+    const bool use_refine = denoiser_type_is_interactive(denoise_params.type) &&
+                            get_boolean(cscene, "preview_denoising_refine");
+    integrator->set_use_denoise_refine(use_refine);
+    if (use_refine) {
+      const DenoiseParams refine_params = get_denoise_params(
+          *b_scene, nullptr, true, denoise_device_info);
+      integrator->set_denoise_refine_type(refine_params.type);
+      integrator->set_denoise_refine_passes(refine_params.passes);
+      integrator->set_denoise_refine_prefilter(refine_params.prefilter);
+      integrator->set_denoise_refine_quality(refine_params.quality);
+    }
   }
 
   float scrambling_distance = get_float(cscene, "scrambling_distance");
@@ -573,7 +588,8 @@ void BlenderSync::sync_integrator(blender::ViewLayer &b_view_layer,
     scrambling_distance *= 4.0f / sqrtf(samples);
   }
 
-  /* Only use scrambling distance in the viewport if user wants to and they're not using DLSS.
+  /* Only use scrambling distance in the viewport if user wants to and they're not using DLSS or
+   * a similar denoiser.
    * DLSS typically accumulates multiple 1spp renders over time.
    * In an ideal world this would converge to a correct result, but in most situations with
    * scrambling, DLSS disregards previous samples since they're so different, ultimately leading to
@@ -581,7 +597,7 @@ void BlenderSync::sync_integrator(blender::ViewLayer &b_view_layer,
   const bool preview_scrambling_distance = get_boolean(cscene, "preview_scrambling_distance");
   if ((preview && !preview_scrambling_distance) ||
       sampling_pattern != SAMPLING_PATTERN_TABULATED_SOBOL ||
-      (denoise_params.use && denoise_params.type == DENOISER_DLSS))
+      (denoise_params.use && denoiser_type_is_interactive(denoise_params.type)))
   {
     scrambling_distance = 1.0f;
   }
@@ -1216,8 +1232,8 @@ DenoiseParams BlenderSync::get_denoise_params(blender::Scene &b_scene,
       }
     }
 
-    if (denoising.type == DENOISER_DLSS) {
-      /* Disable denoising when DLSS is not supported. */
+    if (denoiser_type_is_interactive(denoising.type)) {
+      /* Disable denoising when DLSS or MLDN is not supported. */
       if (!Denoiser::is_device_supported(denoising.type, denoise_device_info)) {
         denoising.use = false;
       }
@@ -1250,6 +1266,13 @@ DenoiseParams BlenderSync::get_denoise_params(blender::Scene &b_scene,
           denoising.quality = DENOISER_QUALITY_FAST;
           denoising.upscale_factor = 3.0f;
           break;
+      }
+
+      if (denoising.type == DENOISER_MLDN) {
+        /* The model is independent of the upscale factor. */
+        denoising.quality = (DenoiserQuality)get_enum(
+            cscene, "preview_denoising_mldn_model", DENOISER_QUALITY_NUM, DENOISER_QUALITY_HIGH);
+        denoising.normal_detail = get_boolean(cscene, "preview_denoising_mldn_normal_detail");
       }
 
       denoising.passes = DENOISER_PASS_ALBEDO | DENOISER_PASS_SPECULAR_ALBEDO |

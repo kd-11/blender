@@ -82,6 +82,9 @@ void PathTrace::load_kernels()
     }
 
     denoiser_->load_kernels(progress_);
+    if (refine_denoiser_) {
+      refine_denoiser_->load_kernels(progress_);
+    }
 
     if (display_ && path_trace_works_.size() > 1) {
       display_->graphics_interop_deactivate();
@@ -447,6 +450,8 @@ void PathTrace::init_render_buffers(const RenderWork &render_work)
       path_trace_work->zero_render_buffers();
     });
 
+    render_state_.has_denoised_result = false;
+
     tile_buffer_read();
   }
 }
@@ -562,14 +567,10 @@ void PathTrace::adaptive_sample(RenderWork &render_work)
   }
 }
 
-void PathTrace::set_denoiser_params(const DenoiseParams &params)
+bool PathTrace::update_denoiser(unique_ptr<Denoiser> &denoiser,
+                                const DenoiseParams &params,
+                                DenoiseParams &effective_params)
 {
-  if (!params.use) {
-    denoiser_.reset();
-    render_scheduler_.set_denoiser_params(params);
-    return;
-  }
-
   GraphicsInteropDevice interop_device;
   if (display_) {
     interop_device = display_->graphics_interop_get_device();
@@ -577,38 +578,37 @@ void PathTrace::set_denoiser_params(const DenoiseParams &params)
 
   Device *effective_denoise_device;
   Device *cpu_fallback_device = cpu_device_.get();
-  const DenoiseParams effective_denoise_params = get_effective_denoise_params(
+  effective_params = get_effective_denoise_params(
       denoise_device_, cpu_fallback_device, params, interop_device, effective_denoise_device);
 
   bool need_to_recreate_denoiser = false;
-  if (denoiser_) {
-    const DenoiseParams old_denoiser_params = denoiser_->get_params();
+  if (denoiser) {
+    const DenoiseParams old_denoiser_params = denoiser->get_params();
 
     const bool is_cpu_denoising = old_denoiser_params.type == DENOISER_OPENIMAGEDENOISE &&
                                   old_denoiser_params.use_gpu == false;
-    const bool always_gpu_denoising = effective_denoise_params.type == DENOISER_DLSS ||
-                                      effective_denoise_params.type == DENOISER_OPTIX;
+    const bool always_gpu_denoising = denoiser_type_is_interactive(effective_params.type) ||
+                                      effective_params.type == DENOISER_OPTIX;
     const bool requested_gpu_denoising = always_gpu_denoising ||
-                                         (effective_denoise_params.type ==
-                                              DENOISER_OPENIMAGEDENOISE &&
-                                          effective_denoise_params.use_gpu == true);
+                                         (effective_params.type == DENOISER_OPENIMAGEDENOISE &&
+                                          effective_params.use_gpu == true);
     if (requested_gpu_denoising && is_cpu_denoising &&
         effective_denoise_device->info.type == DEVICE_CPU)
     {
       /* It won't be possible to use GPU denoising when according to user settings we have
        * only CPU as available denoising device. So we just exiting early to avoid
        * unnecessary denoiser recreation or parameters update. */
-      return;
+      return false;
     }
 
     const bool is_same_denoising_device_type = old_denoiser_params.use_gpu ==
-                                               effective_denoise_params.use_gpu;
+                                               effective_params.use_gpu;
     /* Optix Denoiser is not supporting CPU devices, so use_gpu option is not
      * shown in the UI and changes in the option value should not be checked. */
-    if (old_denoiser_params.type == effective_denoise_params.type &&
+    if (old_denoiser_params.type == effective_params.type &&
         (is_same_denoising_device_type || always_gpu_denoising))
     {
-      denoiser_->set_params(effective_denoise_params);
+      denoiser->set_params(effective_params);
     }
     else {
       need_to_recreate_denoiser = true;
@@ -620,23 +620,45 @@ void PathTrace::set_denoiser_params(const DenoiseParams &params)
   }
 
   if (need_to_recreate_denoiser) {
-    denoiser_ = Denoiser::create(
-        effective_denoise_device, cpu_fallback_device, effective_denoise_params, interop_device);
+    denoiser = Denoiser::create(
+        effective_denoise_device, cpu_fallback_device, effective_params, interop_device);
 
-    if (denoiser_) {
+    if (denoiser) {
       /* Only take into account the "immediate" cancel to have interactive rendering responding to
        * navigation as quickly as possible, but allow to run denoiser after user hit Escape key
        * while doing offline rendering. */
-      denoiser_->is_cancelled_cb = [this]() { return render_cancel_.is_requested; };
+      denoiser->is_cancelled_cb = [this]() { return render_cancel_.is_requested; };
     }
   }
 
   /* Use actual parameters, if available */
-  if (denoise_device_ && denoiser_) {
-    render_scheduler_.set_denoiser_params(denoiser_->get_params());
+  if (denoise_device_ && denoiser) {
+    effective_params = denoiser->get_params();
+  }
+
+  return true;
+}
+
+void PathTrace::set_denoiser_params(const DenoiseParams &params,
+                                    const DenoiseParams &refine_params)
+{
+  DenoiseParams effective_refine_params;
+  if (refine_params.use) {
+    update_denoiser(refine_denoiser_, refine_params, effective_refine_params);
   }
   else {
-    render_scheduler_.set_denoiser_params(effective_denoise_params);
+    refine_denoiser_.reset();
+  }
+
+  if (!params.use) {
+    denoiser_.reset();
+    render_scheduler_.set_denoiser_params(params, effective_refine_params);
+    return;
+  }
+
+  DenoiseParams effective_params;
+  if (update_denoiser(denoiser_, params, effective_params)) {
+    render_scheduler_.set_denoiser_params(effective_params, effective_refine_params);
   }
 }
 
@@ -663,7 +685,8 @@ void PathTrace::denoise(const RenderWork &render_work)
     return;
   }
 
-  if (!denoiser_) {
+  Denoiser *denoiser = render_work.refine ? refine_denoiser_.get() : denoiser_.get();
+  if (!denoiser) {
     /* Denoiser was not configured, so nothing to do here. */
     return;
   }
@@ -675,8 +698,13 @@ void PathTrace::denoise(const RenderWork &render_work)
   RenderBuffers *buffer_to_denoise = nullptr;
   bool allow_inplace_modification = false;
 
-  Device *denoiser_device = denoiser_->get_denoiser_device();
-  if (path_trace_works_.size() > 1 && denoiser_device && !big_tile_denoise_work_) {
+  Device *denoiser_device = denoiser->get_denoiser_device();
+  if (path_trace_works_.size() > 1 && denoiser_device &&
+      (!big_tile_denoise_work_ || big_tile_denoise_work_->get_device() != denoiser_device))
+  {
+    if (big_tile_denoise_work_ && display_) {
+      big_tile_denoise_work_->destroy_gpu_resources(display_.get());
+    }
     big_tile_denoise_work_ = PathTraceWork::create(denoiser_device, film_, device_scene_, nullptr);
   }
 
@@ -700,12 +728,14 @@ void PathTrace::denoise(const RenderWork &render_work)
     buffer_to_denoise = path_trace_works_.front()->get_render_buffers();
   }
 
-  if (denoiser_->denoise_buffer(render_state_.effective_big_tile_params,
-                                render_state_.effective_denoised_big_tile_params,
-                                buffer_to_denoise,
-                                get_num_samples_in_buffer(),
-                                allow_inplace_modification,
-                                device_scene_->data.integrator.pixel_jitter))
+  denoiser->set_camera(device_scene_->data.cam);
+
+  if (denoiser->denoise_buffer(render_state_.effective_big_tile_params,
+                               render_state_.effective_denoised_big_tile_params,
+                               buffer_to_denoise,
+                               get_num_samples_in_buffer(),
+                               allow_inplace_modification,
+                               device_scene_->data.integrator.pixel_jitter))
   {
     render_state_.has_denoised_result = true;
   }

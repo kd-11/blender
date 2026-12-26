@@ -126,6 +126,15 @@ class Integrator : public Node {
   NODE_SOCKET_API(bool, denoise_use_gpu);
   NODE_SOCKET_API(DenoiserQuality, denoiser_quality);
   NODE_SOCKET_API(float, denoiser_upscale_factor);
+  NODE_SOCKET_API(bool, denoiser_normal_detail);
+
+  /* Denoising of the accumulated render which replaces the result of an interactive denoiser when
+   * the view does not change. */
+  NODE_SOCKET_API(bool, use_denoise_refine);
+  NODE_SOCKET_API(DenoiserType, denoise_refine_type);
+  NODE_SOCKET_API(DenoiserPassMask, denoise_refine_passes);
+  NODE_SOCKET_API(DenoiserPrefilter, denoise_refine_prefilter);
+  NODE_SOCKET_API(DenoiserQuality, denoise_refine_quality);
 
   enum : uint32_t {
     AO_PASS_MODIFIED = (1 << 0),
@@ -140,6 +149,10 @@ class Integrator : public Node {
   bool shadow_catcher_needs_recalc_ = true;
   bool scene_has_shadow_catcher_ = false;
 
+  /* Samples are accumulated in the render buffers to refine an unchanged view, and are not used by
+   * an interactive denoiser. This is a state of rendering, not a setting of the scene. */
+  bool is_refining = false;
+
   Integrator();
   ~Integrator() override;
 
@@ -152,6 +165,11 @@ class Integrator : public Node {
 
   AdaptiveSampling get_adaptive_sampling() const;
   DenoiseParams get_denoise_params() const;
+  DenoiseParams get_denoise_refine_params() const;
+
+  /* Check whether all pixels use the same subpixel offset, which is different for every update. */
+  bool use_frame_pixel_jitter() const;
+
   GuidingParams get_guiding_params(const Device *device) const;
 
   bool is_modified() const;

@@ -15,6 +15,8 @@ const char *denoiserTypeToHumanReadable(DenoiserType type)
       return "OpenImageDenoise";
     case DENOISER_DLSS:
       return "DLSS";
+    case DENOISER_MLDN:
+      return "MLDN";
 
     case DENOISER_NUM:
     case DENOISER_NONE:
@@ -33,6 +35,7 @@ const NodeEnum *DenoiseParams::get_type_enum()
     type_enum.insert("optix", DENOISER_OPTIX);
     type_enum.insert("openimagedenoise", DENOISER_OPENIMAGEDENOISE);
     type_enum.insert("dlss", DENOISER_DLSS);
+    type_enum.insert("mldn", DENOISER_MLDN);
   }
 
   return &type_enum;
@@ -84,6 +87,7 @@ NODE_DEFINE(DenoiseParams)
   SOCKET_ENUM(prefilter, "Prefilter", *prefilter_enum, DENOISER_PREFILTER_FAST);
   SOCKET_ENUM(quality, "Quality", *quality_enum, DENOISER_QUALITY_HIGH);
   SOCKET_FLOAT(upscale_factor, "Upscale Factor", 1.0f);
+  SOCKET_BOOLEAN(normal_detail, "Normal Detail", true);
 
   return type;
 }

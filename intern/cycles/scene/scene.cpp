@@ -662,7 +662,7 @@ bool Scene::update(Progress &progress)
   return true;
 }
 
-bool Scene::update_camera_resolution(Progress &progress, int width, int height)
+bool Scene::update_for_render_work(Progress &progress, int width, int height, const bool refine)
 {
   bool update_data = false;
 
@@ -671,12 +671,17 @@ bool Scene::update_camera_resolution(Progress &progress, int width, int height)
     update_data = true;
   }
 
-  if (integrator->get_use_pixel_jitter()) {
+  const bool refine_modified = (integrator->is_refining != refine);
+  integrator->is_refining = refine;
+
+  if (integrator->use_frame_pixel_jitter() || refine_modified) {
     integrator->tag_use_pixel_jitter_modified();
 
     integrator->device_update(device, &dscene, this);
     update_data = true;
   }
+
+  update_data |= film->update_denoising_pass_options(&dscene, this);
 
   if (update_data) {
     progress.set_status("Updating Device", "Writing constant memory");

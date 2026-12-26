@@ -337,7 +337,8 @@ RenderWork Session::run_update_for_next_iteration()
   /* Update denoiser settings. */
   {
     const DenoiseParams denoise_params = scene->integrator->get_denoise_params();
-    path_trace_->set_denoiser_params(denoise_params);
+    const DenoiseParams refine_params = scene->integrator->get_denoise_refine_params();
+    path_trace_->set_denoiser_params(denoise_params, refine_params);
   }
 
   /* Update adaptive sampling. */
@@ -405,14 +406,14 @@ RenderWork Session::run_update_for_next_iteration()
       path_trace_->reset(buffer_params_, tile_params, reset_buffers);
     }
 
-    /* Update camera if dimensions changed for progressive render. the camera
-     * knows nothing about progressive or cropped rendering, it just gets the
-     * image dimensions passed in. */
+    /* Update camera if dimensions changed for progressive render, or when changing between
+     * interactive denoising and refining. the camera knows nothing about progressive or cropped
+     * rendering, it just gets the image dimensions passed in. */
     const float resolution = render_work.resolution_divider;
     const int width = max(1, int(buffer_params_.full_width / resolution));
     const int height = max(1, int(buffer_params_.full_height / resolution));
 
-    scene->update_camera_resolution(progress, width, height);
+    scene->update_for_render_work(progress, width, height, render_work.refine);
 
     /* Unlock scene mutex before loading denoiser kernels, since that may attempt to activate
      * graphics interop, which can deadlock when the scene mutex is still being held. */
