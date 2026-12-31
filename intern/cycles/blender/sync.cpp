@@ -551,7 +551,6 @@ void BlenderSync::sync_integrator(blender::ViewLayer &b_view_layer,
     integrator->set_denoiser_prefilter(denoise_params.prefilter);
     integrator->set_denoiser_quality(denoise_params.quality);
     integrator->set_denoiser_upscale_factor(denoise_params.upscale_factor);
-    integrator->set_denoiser_normal_detail(denoise_params.normal_detail);
 
     /* When the view does not change replace the result of an interactive denoiser with the render,
      * denoised the same way as the final one. */
@@ -1272,7 +1271,6 @@ DenoiseParams BlenderSync::get_denoise_params(blender::Scene &b_scene,
         /* The model is independent of the upscale factor. */
         denoising.quality = (DenoiserQuality)get_enum(
             cscene, "preview_denoising_mldn_model", DENOISER_QUALITY_NUM, DENOISER_QUALITY_HIGH);
-        denoising.normal_detail = get_boolean(cscene, "preview_denoising_mldn_normal_detail");
       }
 
       denoising.passes = DENOISER_PASS_ALBEDO | DENOISER_PASS_SPECULAR_ALBEDO |

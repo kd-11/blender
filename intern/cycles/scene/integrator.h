@@ -126,7 +126,6 @@ class Integrator : public Node {
   NODE_SOCKET_API(bool, denoise_use_gpu);
   NODE_SOCKET_API(DenoiserQuality, denoiser_quality);
   NODE_SOCKET_API(float, denoiser_upscale_factor);
-  NODE_SOCKET_API(bool, denoiser_normal_detail);
 
   /* Denoising of the accumulated render which replaces the result of an interactive denoiser when
    * the view does not change. */

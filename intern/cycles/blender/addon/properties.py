@@ -557,12 +557,6 @@ class CyclesRenderSettings(bpy.types.PropertyGroup):
         items=enum_mldn_model,
         default='QUALITY',
     )
-    preview_denoising_mldn_normal_detail: BoolProperty(
-        name="Viewport Denoising Enhance Detail",
-        description="Enhance the fine shading of bump and normal maps when using MLDN. "
-        "Disable if smooth surfaces show a texture while the view is moving",
-        default=True,
-    )
 
     samples: IntProperty(
         name="Samples",

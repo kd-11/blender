@@ -404,7 +404,6 @@ struct MLDNDenoiser::State {
   int output_width = 0;
   int output_height = 0;
   DenoiserQuality quality = DENOISER_QUALITY_HIGH;
-  bool normal_detail = true;
   bool resize_output = false;
 
   uint32_t frame_index = 0;
@@ -765,14 +764,6 @@ struct MLDNDenoiser::State {
              << render_width << "x" << render_height << " to " << output_width << "x"
              << output_height;
 
-    const string setting = string_printf("v%u.shading.normal_detail",
-                                         uint(MLDN_VERSION_MAJOR(negotiation.model.version)));
-    if (library.mldn.SetSetting(context, setting.c_str(), normal_detail ? 1.0 : 0.0) <
-        MLDN_SUCCESS)
-    {
-      LOG_WARNING << "MLDN: failed to set " << setting;
-    }
-
     /* Without an upscaler the result has the size of the input. */
     const bool has_upscaler = negotiation.upscaler != MLDN_UPSCALER_NONE;
     resize_output = !has_upscaler && (render_width != output_width || render_height != output_height);
@@ -980,8 +971,7 @@ bool MLDNDenoiser::denoise_create_if_needed(DenoiseContext &context)
   if (state_->context && state_->render_width == render_width &&
       state_->render_height == render_height && state_->output_width == output_width &&
       state_->output_height == output_height &&
-      state_->quality == context.denoise_params.quality &&
-      state_->normal_detail == context.denoise_params.normal_detail)
+      state_->quality == context.denoise_params.quality)
   {
     return true;
   }
@@ -1006,7 +996,6 @@ bool MLDNDenoiser::denoise_create_if_needed(DenoiseContext &context)
   state_->output_width = output_width;
   state_->output_height = output_height;
   state_->quality = context.denoise_params.quality;
-  state_->normal_detail = context.denoise_params.normal_detail;
 
   const string error = state_->create_context();
   if (!error.empty()) {

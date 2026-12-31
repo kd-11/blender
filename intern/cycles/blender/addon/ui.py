@@ -308,7 +308,6 @@ class CYCLES_RENDER_PT_sampling_viewport_denoise(CyclesButtonsPanel, Panel):
             if has_mldn_gpu_devices(context):
                 col.prop(cscene, "preview_denoising_upscale_quality", text="Upscale Mode")
                 col.prop(cscene, "preview_denoising_mldn_model", text="Model")
-                col.prop(cscene, "preview_denoising_mldn_normal_detail", text="Enhance Detail")
                 col.prop(cscene, "preview_denoising_refine", text="Refine When Still")
             else:
                 col.label_multiline(
