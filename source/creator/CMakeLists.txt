@@ -2010,6 +2010,28 @@ if(DEFINED TARGETDIR_TEXT)
     DIRECTORY ${CMAKE_SOURCE_DIR}/release/license
     DESTINATION "${TARGETDIR_TEXT}"
   )
+
+  # MLDN is not part of Blender, install the library and its license from the SDK.
+  # For the strict compilation rely on Cycles to take care of set_and_warn_library_found().
+  if(WIN32 AND WITH_CYCLES AND WITH_CYCLES_DEVICE_HIP AND WITH_MLDN)
+    find_package(MLDN)
+    if(MLDN_FOUND)
+      install(
+        FILES ${MLDN_LIBRARY_DLL}
+        DESTINATION ${TARGETDIR_EXE}
+      )
+      install(
+        FILES ${MLDN_LICENSE_FILE}
+        DESTINATION "${TARGETDIR_TEXT}/license"
+        RENAME "MLDN_LICENSE.md"
+      )
+      install(
+        FILES ${MLDN_NOTICES_FILE}
+        DESTINATION "${TARGETDIR_TEXT}/license"
+        RENAME "MLDN_THIRD_PARTY_NOTICES.txt"
+      )
+    endif()
+  endif()
 endif()
 
 # Create a system extensions directory (users or administrators may populate this).
