@@ -26,6 +26,7 @@ class Device;
 class DeviceScene;
 class DisplayDriver;
 class Film;
+class RefineBlend;
 class RenderBuffers;
 class RenderScheduler;
 class RenderWork;
@@ -224,6 +225,13 @@ class PathTrace {
   void update_display(const RenderWork &render_work);
   void rebalance(const RenderWork &render_work);
   void write_tile_buffer(const RenderWork &render_work);
+
+  /* Blend from the last result of the interactive denoiser to the accumulated render. */
+  void begin_refine_blend(const RenderWork &render_work);
+  void refine_blend(const RenderWork &render_work);
+
+  /* Get work whose render buffers hold the denoised big tile. */
+  PathTraceWork *get_denoised_work();
   void finalize_full_buffer_on_disk(const RenderWork &render_work);
 
   /* Updates/initializes the guiding structures after a rendering iteration.
@@ -306,6 +314,9 @@ class PathTrace {
   /* Denoiser which is used instead of the interactive one when refining the view. */
   unique_ptr<Denoiser> refine_denoiser_;
 
+  /* Blending between the results of the two denoisers. */
+  unique_ptr<RefineBlend> refine_blend_;
+
   /* Denoiser device descriptor which holds the denoised big tile for multi-device workloads. */
   unique_ptr<PathTraceWork> big_tile_denoise_work_;
 
@@ -346,6 +357,9 @@ class PathTrace {
 
     /* Denoiser was run and there are denoised versions of the passes in the render buffers. */
     bool has_denoised_result = false;
+
+    /* Number of samples in the render buffers when the denoiser did run. */
+    int num_denoised_samples = 0;
 
     /* Current tile has been written (to either disk or callback.
      * Indicates that no more work will be done on this tile. */

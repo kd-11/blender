@@ -12,6 +12,7 @@
 #include "integrator/pass_accessor.h"
 #include "integrator/path_trace_display.h"
 #include "integrator/path_trace_tile.h"
+#include "integrator/refine_blend.h"
 #include "integrator/render_scheduler.h"
 
 #include "scene/pass.h"
@@ -247,6 +248,11 @@ void PathTrace::render_pipeline(RenderWork render_work)
     return;
   }
 
+  refine_blend(render_work);
+  if (render_cancel_.is_requested) {
+    return;
+  }
+
   denoise_volume_guiding_buffers(render_work, has_volume);
   if (render_cancel_.is_requested) {
     return;
@@ -442,6 +448,10 @@ void PathTrace::update_work_buffer_params_if_needed(const RenderWork &render_wor
 
 void PathTrace::init_render_buffers(const RenderWork &render_work)
 {
+  if (render_work.init_render_buffers) {
+    begin_refine_blend(render_work);
+  }
+
   update_work_buffer_params_if_needed(render_work);
 
   /* Handle initialization scheduled by the render scheduler. */
@@ -648,6 +658,7 @@ void PathTrace::set_denoiser_params(const DenoiseParams &params,
   }
   else {
     refine_denoiser_.reset();
+    refine_blend_.reset();
   }
 
   if (!params.use) {
@@ -738,9 +749,88 @@ void PathTrace::denoise(const RenderWork &render_work)
                                device_scene_->data.integrator.pixel_jitter))
   {
     render_state_.has_denoised_result = true;
+    render_state_.num_denoised_samples = get_num_samples_in_buffer();
   }
 
   render_scheduler_.report_denoise_time(render_work, time_dt() - start_time);
+}
+
+PathTraceWork *PathTrace::get_denoised_work()
+{
+  return big_tile_denoise_work_ ? big_tile_denoise_work_.get() : path_trace_works_.front().get();
+}
+
+void PathTrace::begin_refine_blend(const RenderWork &render_work)
+{
+  if (refine_blend_) {
+    refine_blend_->end();
+  }
+
+  if (!render_work.refine_blend.use || !render_state_.has_denoised_result ||
+      render_state_.need_reset_params)
+  {
+    return;
+  }
+
+  PathTraceWork *work = get_denoised_work();
+  if (!RefineBlend::is_device_supported(work->get_device())) {
+    return;
+  }
+  if (!refine_blend_ || refine_blend_->get_device() != work->get_device()) {
+    refine_blend_ = make_unique<RefineBlend>(work->get_device());
+  }
+
+  /* The number of samples is not known for every pixel after upscaling. */
+  const BufferParams &params = render_state_.effective_big_tile_params;
+  const BufferParams &denoised_params = render_state_.effective_denoised_big_tile_params;
+  const bool is_upscaled = params.width != denoised_params.width ||
+                           params.height != denoised_params.height;
+
+  refine_blend_->begin(work->get_render_buffers(),
+                       denoised_params,
+                       film_,
+                       render_state_.num_denoised_samples,
+                       !is_upscaled);
+}
+
+void PathTrace::refine_blend(const RenderWork &render_work)
+{
+  if (!render_work.refine_blend.use || !refine_blend_ || !refine_blend_->is_active()) {
+    return;
+  }
+
+  PathTraceWork *work = get_denoised_work();
+  if (work->get_device() != refine_blend_->get_device()) {
+    refine_blend_->end();
+    return;
+  }
+
+  LOG_DEBUG << "Blend refined result, minimum weight " << render_work.refine_blend.min_weight;
+
+  RenderBuffers *render_buffers = work->get_render_buffers();
+  const BufferParams &params = render_state_.effective_denoised_big_tile_params;
+  const int num_samples = get_num_samples_in_buffer();
+
+  if (render_work.tile.denoise && render_state_.has_denoised_result) {
+    refine_blend_->update(render_buffers, params, film_, num_samples);
+  }
+
+  if (refine_blend_->has_result()) {
+    refine_blend_->apply(render_buffers,
+                         params,
+                         film_,
+                         num_samples,
+                         render_work.refine_blend.min_weight,
+                         render_work.refine_blend.max_weight_step);
+  }
+
+  if (render_work.refine_blend.min_weight >= 1.0f) {
+    refine_blend_->end();
+  }
+  else if (render_work.path_trace.num_samples == 0) {
+    /* Nothing else is limiting the number of updates per second. */
+    time_sleep(1.0 / 60.0);
+  }
 }
 
 void PathTrace::denoise_volume_guiding_buffers(const RenderWork &render_work,
@@ -816,6 +906,13 @@ void PathTrace::update_display(const RenderWork &render_work)
 
   if (!display_ && !output_driver_) {
     LOG_DEBUG << "Ignore display update.";
+    return;
+  }
+
+  if (render_work.refine_blend.use && render_work.refine_blend.min_weight < 1.0f &&
+      !(refine_blend_ && refine_blend_->has_result()))
+  {
+    /* Keep the result of the interactive denoiser when it is not possible to blend. */
     return;
   }
 

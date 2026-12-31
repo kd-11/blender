@@ -14,13 +14,11 @@
 
 CCL_NAMESPACE_BEGIN
 
-/* Number of updates of an unchanged view after which the history of an interactive denoiser is
- * considered to be complete, and refining of the view starts. */
-static constexpr int NUM_UPDATES_BEFORE_REFINE = 32;
-
-/* Number of samples to accumulate when refining before the result is displayed. Until then the
- * last result of the interactive denoiser stays visible, since it is the better image. */
-static constexpr int NUM_SAMPLES_BEFORE_REFINE_DISPLAY = 16;
+/* Time in seconds and number of samples after which the display only shows the accumulated render
+ * when refining. Until both are reached it is blended with the last result of the interactive
+ * denoiser, depending on which one is better for every pixel. */
+static constexpr double REFINE_BLEND_TIME = 2.0;
+static constexpr int REFINE_BLEND_NUM_SAMPLES = 32;
 
 /* --------------------------------------------------------------------
  * Render scheduler.
@@ -59,6 +57,7 @@ void RenderScheduler::set_denoiser_params(const DenoiseParams &params,
 
   if (!refine_params_.use) {
     state_.is_refining = false;
+    state_.is_refine_blending = false;
   }
 
   if (is_denoiser_interactive()) {
@@ -148,6 +147,7 @@ void RenderScheduler::reset(const BufferParams &buffer_params)
   buffer_params_ = buffer_params;
 
   state_.is_refining = false;
+  state_.is_refine_blending = false;
   state_.num_interactive_updates = 0;
 
   update_start_resolution_divider();
@@ -327,7 +327,7 @@ void RenderScheduler::start_refine_if_needed()
     return;
   }
 
-  if (state_.num_interactive_updates < NUM_UPDATES_BEFORE_REFINE &&
+  if (state_.num_interactive_updates < refine_params_.start_sample &&
       state_.total_rendered_samples < num_samples_)
   {
     return;
@@ -336,6 +336,11 @@ void RenderScheduler::start_refine_if_needed()
   LOG_DEBUG << "Start refining the view.";
 
   state_.is_refining = true;
+  state_.is_refine_blending = true;
+  state_.refine_blend_start_time = 0.0;
+  state_.refine_blend_last_time = 0.0;
+  state_.refine_blend_num_denoised = 0;
+  state_.refine_blend_denoise_path_trace_time = 0.0;
 
   /* Start from the first sample. */
   state_.num_rendered_samples = 0;
@@ -347,6 +352,38 @@ void RenderScheduler::start_refine_if_needed()
   path_trace_time_.reset();
   denoise_time_.reset();
   display_update_time_.reset();
+}
+
+void RenderScheduler::set_refine_blend_work(RenderWork *render_work)
+{
+  if (!state_.is_refine_blending) {
+    return;
+  }
+
+  const double time_now = time_dt();
+  if (state_.refine_blend_start_time == 0.0) {
+    state_.refine_blend_start_time = time_now;
+    state_.refine_blend_last_time = time_now;
+  }
+
+  /* When all samples are rendered already only the time matters. */
+  const int num_blend_samples = min(REFINE_BLEND_NUM_SAMPLES, max(num_samples_, 1));
+  const float samples_progress = done() ? 1.0f :
+                                          float(state_.num_rendered_samples) / num_blend_samples;
+  const float time_progress = float((time_now - state_.refine_blend_start_time) /
+                                    REFINE_BLEND_TIME);
+  const float progress = clamp(min(samples_progress, time_progress), 0.0f, 1.0f);
+
+  render_work->refine_blend.use = true;
+  render_work->refine_blend.min_weight = smoothstep(0.25f, 1.0f, progress);
+  render_work->refine_blend.max_weight_step = clamp(
+      float(time_now - state_.refine_blend_last_time) * 2.0f, 0.0f, 0.25f);
+
+  state_.refine_blend_last_time = time_now;
+
+  if (progress >= 1.0f) {
+    state_.is_refine_blending = false;
+  }
 }
 
 RenderWork RenderScheduler::get_render_work()
@@ -367,6 +404,12 @@ RenderWork RenderScheduler::get_render_work()
 
     if (!set_postprocess_render_work(&render_work)) {
       set_full_frame_render_work(&render_work);
+    }
+
+    /* Finish blending to the refined view, which can take longer than rendering all samples. */
+    if (state_.is_refine_blending) {
+      render_work.display.update = true;
+      set_refine_blend_work(&render_work);
     }
 
     if (!render_work) {
@@ -444,6 +487,10 @@ RenderWork RenderScheduler::get_render_work()
 
   if (done()) {
     set_postprocess_render_work(&render_work);
+  }
+
+  if (render_work.display.update) {
+    set_refine_blend_work(&render_work);
   }
 
   update_state_for_render_work(render_work);
@@ -864,6 +911,11 @@ double RenderScheduler::guess_display_update_interval_in_seconds_for_num_samples
     return 2.0;
   }
 
+  /* Update often, to have a smooth transition. */
+  if (state_.is_refine_blending) {
+    return 1.0 / 30.0;
+  }
+
   /* Render time and number of samples rendered are used to figure out the display update interval.
    *  Render time is used to allow for fast display updates in the first few seconds of rendering
    *  on fast devices. Number of samples rendered is used to allow for potentially quicker display
@@ -1117,10 +1169,19 @@ bool RenderScheduler::work_need_denoise(bool &delayed, bool &ready_to_display)
     return true;
   }
 
-  /* Keep the result of the interactive denoiser on the display until refining can improve it. */
-  if (state_.is_refining && state_.num_rendered_samples < NUM_SAMPLES_BEFORE_REFINE_DISPLAY) {
-    delayed = true;
-    return false;
+  /* The first results are needed to know how noisy they are. After that don't spend more time on
+   * denoising than on rendering. In between the display still updates with the last result. */
+  if (state_.is_refine_blending) {
+    const double path_trace_time = path_trace_time_.get_wall();
+    if (state_.refine_blend_num_denoised >= 2 &&
+        path_trace_time - state_.refine_blend_denoise_path_trace_time <
+            denoise_time_.get_last_sample_time())
+    {
+      return false;
+    }
+    state_.refine_blend_num_denoised++;
+    state_.refine_blend_denoise_path_trace_time = path_trace_time;
+    return true;
   }
 
   /* Navigation might render multiple samples at a lower resolution. Those are not to be counted as

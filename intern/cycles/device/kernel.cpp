@@ -176,6 +176,10 @@ const char *device_kernel_as_string(DeviceKernel kernel)
       return "filter_color_postprocess_from_surface";
     case DEVICE_KERNEL_FILTER_COLOR_FLIP_Y:
       return "filter_color_flip_y";
+    case DEVICE_KERNEL_FILTER_REFINE_BLEND_UPDATE:
+      return "filter_refine_blend_update";
+    case DEVICE_KERNEL_FILTER_REFINE_BLEND_APPLY:
+      return "filter_refine_blend_apply";
 
     /* Volume Scattering Probability Guiding. */
     case DEVICE_KERNEL_VOLUME_GUIDING_FILTER_X:

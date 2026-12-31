@@ -131,6 +131,7 @@ class Integrator : public Node {
    * the view does not change. */
   NODE_SOCKET_API(bool, use_denoise_refine);
   NODE_SOCKET_API(DenoiserType, denoise_refine_type);
+  NODE_SOCKET_API(int, denoise_refine_start_sample);
   NODE_SOCKET_API(DenoiserPassMask, denoise_refine_passes);
   NODE_SOCKET_API(DenoiserPrefilter, denoise_refine_prefilter);
   NODE_SOCKET_API(DenoiserQuality, denoise_refine_quality);

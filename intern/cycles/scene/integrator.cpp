@@ -197,6 +197,7 @@ NODE_DEFINE(Integrator)
               "Denoise Refine Type",
               denoiser_type_enum,
               DENOISER_OPENIMAGEDENOISE);
+  SOCKET_INT(denoise_refine_start_sample, "Denoise Refine Start Sample", 8);
   SOCKET_INT(denoise_refine_passes,
              "Denoise Refine Passes",
              DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL);
@@ -584,6 +585,7 @@ DenoiseParams Integrator::get_denoise_refine_params() const
   denoise_params.use = use_denoise && denoiser_type_is_interactive(denoiser_type) &&
                        use_denoise_refine;
   denoise_params.type = denoise_refine_type;
+  denoise_params.start_sample = denoise_refine_start_sample;
   denoise_params.use_gpu = denoise_use_gpu;
   denoise_params.passes = denoise_refine_passes;
   denoise_params.prefilter = denoise_refine_prefilter;

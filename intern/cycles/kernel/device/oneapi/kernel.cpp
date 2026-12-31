@@ -845,6 +845,24 @@ bool oneapi_enqueue_kernel(KernelContext *kernel_context,
                       oneapi_kernel_filter_color_flip_y);
           break;
         }
+        case DEVICE_KERNEL_FILTER_REFINE_BLEND_UPDATE: {
+          oneapi_call(kernel_params,
+                      cgh,
+                      global_size,
+                      local_size,
+                      args,
+                      oneapi_kernel_filter_refine_blend_update);
+          break;
+        }
+        case DEVICE_KERNEL_FILTER_REFINE_BLEND_APPLY: {
+          oneapi_call(kernel_params,
+                      cgh,
+                      global_size,
+                      local_size,
+                      args,
+                      oneapi_kernel_filter_refine_blend_apply);
+          break;
+        }
         case DEVICE_KERNEL_CRYPTOMATTE_POSTPROCESS: {
           oneapi_call(kernel_params,
                       cgh,

@@ -561,6 +561,8 @@ void BlenderSync::sync_integrator(blender::ViewLayer &b_view_layer,
       const DenoiseParams refine_params = get_denoise_params(
           *b_scene, nullptr, true, denoise_device_info);
       integrator->set_denoise_refine_type(refine_params.type);
+      integrator->set_denoise_refine_start_sample(
+          get_int(cscene, "preview_denoising_refine_start"));
       integrator->set_denoise_refine_passes(refine_params.passes);
       integrator->set_denoise_refine_prefilter(refine_params.prefilter);
       integrator->set_denoise_refine_quality(refine_params.quality);

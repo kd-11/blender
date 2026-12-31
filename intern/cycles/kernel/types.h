@@ -1885,6 +1885,8 @@ enum DeviceKernel : int {
   DEVICE_KERNEL_FILTER_COLOR_POSTPROCESS,
   DEVICE_KERNEL_FILTER_COLOR_POSTPROCESS_FROM_SURFACE,
   DEVICE_KERNEL_FILTER_COLOR_FLIP_Y,
+  DEVICE_KERNEL_FILTER_REFINE_BLEND_UPDATE,
+  DEVICE_KERNEL_FILTER_REFINE_BLEND_APPLY,
 
   DEVICE_KERNEL_VOLUME_GUIDING_FILTER_X,
   DEVICE_KERNEL_VOLUME_GUIDING_FILTER_Y,
@@ -1894,6 +1896,24 @@ enum DeviceKernel : int {
   DEVICE_KERNEL_PREFIX_SUM,
 
   DEVICE_KERNEL_NUM,
+};
+
+/* Values which are stored for every pixel while blending from the result of an interactive
+ * denoiser to the accumulated render. */
+enum {
+  /* Color to blend from and to, with alpha. */
+  REFINE_BLEND_FROM = 0,
+  REFINE_BLEND_TO = 4,
+  /* Variance of a single sample. */
+  REFINE_BLEND_SAMPLE_VARIANCE = 8,
+  /* Squared difference between the two colors, and the part of it which is caused by the noise of
+   * the accumulated render. Both are relative to the brightness of the pixel. */
+  REFINE_BLEND_DIFFERENCE = 9,
+  REFINE_BLEND_NOISE = 10,
+  /* Current weight of the accumulated render. */
+  REFINE_BLEND_WEIGHT = 11,
+
+  REFINE_BLEND_STRIDE = 12,
 };
 
 enum {

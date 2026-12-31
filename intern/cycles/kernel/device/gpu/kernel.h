@@ -1458,6 +1458,164 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
 }
 ccl_gpu_kernel_postfix
 
+/* Blend from the result of an interactive denoiser to the denoised result of an accumulated render
+ * of the same view.
+ *
+ * Remember the denoised result in the render buffer, and estimate how far it is from converged.
+ * The first update is for the result to blend from, all following ones are for results to blend
+ * to, with an increasing number of samples. */
+ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
+    ccl_gpu_kernel_signature(filter_refine_blend_update,
+                             ccl_global float *render_buffer,
+                             const int full_x,
+                             const int full_y,
+                             const int width,
+                             const int height,
+                             const int offset,
+                             const int stride,
+                             const int pass_stride,
+                             const int num_samples,
+                             const int pass_denoised,
+                             const int pass_sample_count,
+                             const int num_components,
+                             ccl_global float *blend_buffer,
+                             const int prev_num_samples,
+                             const int update)
+{
+  const int work_index = ccl_gpu_global_id_x();
+  const int y = work_index / width;
+  const int x = work_index - y * width;
+
+  if (x >= width || y >= height) {
+    return;
+  }
+
+  const uint64_t render_pixel_index = offset + (x + full_x) + (y + full_y) * stride;
+  const ccl_global float *buffer = render_buffer + render_pixel_index * pass_stride;
+  ccl_global float *pixel = blend_buffer + uint64_t(work_index) * REFINE_BLEND_STRIDE;
+
+  const float pixel_scale = 1.0f / ((pass_sample_count == PASS_UNUSED) ?
+                                        num_samples :
+                                        max(__float_as_uint(buffer[pass_sample_count]), 1u));
+
+  float color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  for (int c = 0; c < 4 && c < num_components; c++) {
+    const float value = buffer[pass_denoised + c] * pixel_scale;
+    color[c] = isfinite_safe(value) ? value : 0.0f;
+  }
+
+  if (update == 0) {
+    for (int c = 0; c < 4; c++) {
+      pixel[REFINE_BLEND_FROM + c] = color[c];
+    }
+    for (int i = REFINE_BLEND_TO; i < REFINE_BLEND_STRIDE; i++) {
+      pixel[i] = 0.0f;
+    }
+    return;
+  }
+
+  float difference = 0.0f;
+  float change = 0.0f;
+  float brightness_from = 0.0f;
+  float brightness_to = 0.0f;
+  for (int c = 0; c < 3; c++) {
+    difference += sqr(color[c] - pixel[REFINE_BLEND_FROM + c]);
+    change += sqr(color[c] - pixel[REFINE_BLEND_TO + c]);
+    brightness_from += fabsf(pixel[REFINE_BLEND_FROM + c]);
+    brightness_to += fabsf(color[c]);
+  }
+
+  /* The variance goes down with the number of samples, so the change of the result when adding
+   * samples tells how noisy it is. */
+  if (update > 1) {
+    const float sample_variance = change * num_samples *
+                                  (float(prev_num_samples) / (num_samples - prev_num_samples));
+    pixel[REFINE_BLEND_SAMPLE_VARIANCE] = mix(
+        pixel[REFINE_BLEND_SAMPLE_VARIANCE], sample_variance, max(1.0f / (update - 1), 0.2f));
+  }
+
+  const float normalize = 1.0f / (sqr(max(brightness_from, brightness_to)) + 1e-6f);
+  pixel[REFINE_BLEND_DIFFERENCE] = difference * normalize;
+  pixel[REFINE_BLEND_NOISE] = (pixel[REFINE_BLEND_SAMPLE_VARIANCE] / num_samples) * normalize;
+
+  for (int c = 0; c < 4; c++) {
+    pixel[REFINE_BLEND_TO + c] = color[c];
+  }
+}
+ccl_gpu_kernel_postfix
+
+/* Increase the weight of the accumulated render where it removes more error than its remaining
+ * noise adds, and write the blended result to the render buffer. The weight is always between the
+ * given minimum and one, never goes down, and goes up by no more than the given step. */
+ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
+    ccl_gpu_kernel_signature(filter_refine_blend_apply,
+                             ccl_global float *render_buffer,
+                             const int full_x,
+                             const int full_y,
+                             const int width,
+                             const int height,
+                             const int offset,
+                             const int stride,
+                             const int pass_stride,
+                             const int num_samples,
+                             const int pass_denoised,
+                             const int pass_sample_count,
+                             const int num_components,
+                             ccl_global float *blend_buffer,
+                             const float noise_factor,
+                             const float min_weight,
+                             const float max_weight_step)
+{
+  const int work_index = ccl_gpu_global_id_x();
+  const int y = work_index / width;
+  const int x = work_index - y * width;
+
+  if (x >= width || y >= height) {
+    return;
+  }
+
+  ccl_global float *pixel = blend_buffer + uint64_t(work_index) * REFINE_BLEND_STRIDE;
+
+  float weight = pixel[REFINE_BLEND_WEIGHT];
+
+  if (max_weight_step > 0.0f && min_weight < 1.0f && weight < 1.0f) {
+    /* A single pixel is not enough to tell error and noise apart. */
+    const int radius = 3;
+    float difference = 0.0f;
+    float noise = 0.0f;
+    for (int dy = max(-radius, -y); dy <= min(radius, height - 1 - y); dy++) {
+      for (int dx = max(-radius, -x); dx <= min(radius, width - 1 - x); dx++) {
+        const ccl_global float *neighbor = pixel +
+                                           (dx + int64_t(dy) * width) * REFINE_BLEND_STRIDE;
+        const float filter = float((radius + 1 - abs(dx)) * (radius + 1 - abs(dy)));
+        difference += filter * neighbor[REFINE_BLEND_DIFFERENCE];
+        noise += filter * neighbor[REFINE_BLEND_NOISE];
+      }
+    }
+
+    const float error = max(difference - noise, 0.0f);
+    const float best_weight = error / (error + noise_factor * noise + 1e-8f);
+    weight = max(weight, min(best_weight, weight + max_weight_step));
+  }
+
+  weight = clamp(weight, min_weight, 1.0f);
+  pixel[REFINE_BLEND_WEIGHT] = weight;
+
+  const uint64_t render_pixel_index = offset + (x + full_x) + (y + full_y) * stride;
+  ccl_global float *buffer = render_buffer + render_pixel_index * pass_stride;
+
+  const float pixel_scale = (pass_sample_count == PASS_UNUSED) ?
+                                num_samples :
+                                __float_as_uint(buffer[pass_sample_count]);
+
+  for (int c = 0; c < 4 && c < num_components; c++) {
+    const float from = pixel[REFINE_BLEND_FROM + c];
+    const float to = pixel[REFINE_BLEND_TO + c];
+    buffer[pass_denoised + c] = ((weight < 1.0f) ? mix(from, to, weight) : to) * pixel_scale;
+  }
+}
+ccl_gpu_kernel_postfix
+
 /* --------------------------------------------------------------------
  * Shadow catcher.
  */

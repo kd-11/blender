@@ -29,6 +29,7 @@ set(SRC
   path_trace_work.cpp
   path_trace_work_cpu.cpp
   path_trace_work_gpu.cpp
+  refine_blend.cpp
   render_scheduler.cpp
   shader_eval.cpp
   work_balancer.cpp
@@ -56,6 +57,7 @@ set(SRC_HEADERS
   path_trace_work.h
   path_trace_work_cpu.h
   path_trace_work_gpu.h
+  refine_blend.h
   render_scheduler.h
   shader_eval.h
   work_balancer.h

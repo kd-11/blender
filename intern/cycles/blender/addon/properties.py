@@ -547,9 +547,17 @@ class CyclesRenderSettings(bpy.types.PropertyGroup):
     )
     preview_denoising_refine: BoolProperty(
         name="Viewport Denoising Refine When Still",
-        description="When the view stops changing, replace the image of the real-time denoiser with the full resolution "
-        "render, accumulated up to the number of viewport samples and denoised with the settings of the final render",
+        description="When the view stops changing, gradually replace the image of the real-time denoiser with the full "
+        "resolution render, accumulated up to the number of viewport samples and denoised with the settings of the "
+        "final render",
         default=True,
+    )
+    preview_denoising_refine_start: IntProperty(
+        name="Viewport Denoising Refine Start",
+        description="Number of frames of the real-time denoiser to wait for after the view stops changing, "
+        "before blending in the full resolution render",
+        min=1, max=1024, soft_max=64,
+        default=8,
     )
     preview_denoising_mldn_model: EnumProperty(
         name="Viewport Denoising Model",

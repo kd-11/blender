@@ -298,6 +298,9 @@ class CYCLES_RENDER_PT_sampling_viewport_denoise(CyclesButtonsPanel, Panel):
             if has_dlss_gpu_devices(context):
                 col.prop(cscene, "preview_denoising_upscale_quality", text="Upscale Mode")
                 col.prop(cscene, "preview_denoising_refine", text="Refine When Still")
+                sub = col.column()
+                sub.active = cscene.preview_denoising_refine
+                sub.prop(cscene, "preview_denoising_refine_start", text="Frames to Wait")
             else:
                 col.label_multiline(
                     text=rpt_("Requires NVIDIA GPU with compute capability %s and NVIDIA driver version %s or newer.") %
@@ -309,6 +312,9 @@ class CYCLES_RENDER_PT_sampling_viewport_denoise(CyclesButtonsPanel, Panel):
                 col.prop(cscene, "preview_denoising_upscale_quality", text="Upscale Mode")
                 col.prop(cscene, "preview_denoising_mldn_model", text="Model")
                 col.prop(cscene, "preview_denoising_refine", text="Refine When Still")
+                sub = col.column()
+                sub.active = cscene.preview_denoising_refine
+                sub.prop(cscene, "preview_denoising_refine_start", text="Frames to Wait")
             else:
                 col.label_multiline(
                     text=rpt_("Requires AMD GPU with HIP and the MLDN library next to the Blender executable."),

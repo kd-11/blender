@@ -78,6 +78,19 @@ class RenderWork {
     bool use_denoised_result = true;
   } display;
 
+  /* Blend from the last result of the interactive denoiser to the one of the accumulated render,
+   * when refining. */
+  struct {
+    bool use = false;
+
+    /* Smallest weight of the accumulated render, zero when starting to blend and one at the end of
+     * it. */
+    float min_weight = 0.0f;
+
+    /* Limit for increasing the weight beyond the smallest one, to avoid visible steps. */
+    float max_weight_step = 0.0f;
+  } refine_blend;
+
   /* Re-balance multi-device scheduling after rendering this work.
    * Note that the scheduler does not know anything about devices, so if there is only a single
    * device used, then it is up for the PathTracer to ignore the balancing. */
@@ -109,7 +122,8 @@ class RenderScheduler {
   bool is_background() const;
 
   /* The refine parameters are used to denoise the accumulated render of a view which does not
-   * change, when the denoiser is an interactive one. */
+   * change, when the denoiser is an interactive one. Their start sample is the number of updates
+   * of the interactive denoiser before that starts. */
   void set_denoiser_params(const DenoiseParams &params,
                            const DenoiseParams &refine_params = DenoiseParams());
   bool is_denoiser_gpu_used() const;
@@ -244,6 +258,10 @@ class RenderScheduler {
   /* Switch from interactive denoising to refining the view when it did not change for long
    * enough. */
   void start_refine_if_needed();
+
+  /* Schedule blending from the interactive denoiser to the accumulated render, for a work which
+   * updates the display. Does nothing when this is not needed (anymore). */
+  void set_refine_blend_work(RenderWork *render_work);
 
   /* Get parameters of the denoiser which is currently in use. */
   const DenoiseParams &get_active_denoiser_params() const;
@@ -400,6 +418,15 @@ class RenderScheduler {
     /* The interactive denoiser had enough updates of the same view, and samples are now being
      * accumulated to refine it. */
     bool is_refining = false;
+
+    /* The display is still blending from the last result of the interactive denoiser to the
+     * accumulated render. */
+    bool is_refine_blending = false;
+    double refine_blend_start_time = 0.0;
+    double refine_blend_last_time = 0.0;
+    /* Number of denoised results while blending, and the total path tracing time at the last. */
+    int refine_blend_num_denoised = 0;
+    double refine_blend_denoise_path_trace_time = 0.0;
 
     /* Number of updates which were rendered for the interactive denoiser since the last reset.
      * Every update can have multiple samples. */
